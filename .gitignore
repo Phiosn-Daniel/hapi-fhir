@@ -29,6 +29,9 @@ java_pid*.*
 jpaserver_derby_files
 
 
+.github
+.vscode
+
 # Created by https://www.gitignore.io
 
 ### Java ###
