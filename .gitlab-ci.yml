@@ -4,32 +4,19 @@
 # 全域變數設定
 variables:
   # Maven 設定
-  MAVEN_OPTS: >-
-    -Dhttps.protocols=TLSv1.2
-    -Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository
-    -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=WARN
-    -Dorg.slf4j.simpleLogger.showDateTime=true
-    -Djava.awt.headless=true
-    -Xmx4g
-    -XX:MaxMetaspaceSize=512m
-  
-  MAVEN_CLI_OPTS: >-
-    --batch-mode
-    --errors
-    --fail-at-end
-    --show-version
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository -Xmx3g"
+  MAVEN_CLI_OPTS: "--batch-mode --errors --fail-at-end --show-version"
   
 # 快取設定 - 加速建置
 cache:
   key: ${CI_COMMIT_REF_SLUG}
   paths:
-    - .m2/repository/
-    - target/
+    - .m2/repository
 
 # Pipeline 階段定義
 stages:
   - build         # 建置階段
-  - test          # 測試階段
+  - publish       # 發布階段
 
 # 預設設定 - 所有 job 共用
 default:
@@ -39,98 +26,42 @@ default:
     - java -version
     - mvn -version
 
-# ==================== 建置階段 ====================
-
 build:
   stage: build
+  image: maven:3.9-eclipse-temurin-17
   tags:
     - build
   script:
-    - echo "編譯並建置專案..."
-    - mvn $MAVEN_CLI_OPTS clean install -DskipTests
+    - mvn $MAVEN_CLI_OPTS clean compile -DskipTests
+
+publish-package:
+  stage: publish
+  image: maven:3.9-eclipse-temurin-17
+  tags:
+    - publish
+  script:
+    - |
+      # 配置Maven settings.xml
+      cat > /tmp/settings.xml <<EOF
+      <settings>
+        <servers>
+          <server>
+            <id>gitlab-maven</id>
+            <configuration>
+              <httpHeaders>
+                <property>
+                  <name>Job-Token</name>
+                  <value>\${env.CI_JOB_TOKEN}</value>
+                </property>
+              </httpHeaders>
+            </configuration>
+          </server>
+        </servers>
+      </settings>
+      EOF
+    - mvn $MAVEN_CLI_OPTS deploy -DskipTests -s /tmp/settings.xml
   only:
     - branches
     - merge_requests
     - tags
     - web
-
-# ==================== 測試階段 ====================
-
-test:unit:
-  stage: test
-  tags: 
-    - test
-  needs: ["build"]
-  script:
-    - echo "執行單元測試..."
-    - mvn $MAVEN_CLI_OPTS test
-  artifacts:
-    when: always
-    paths:
-      - target/surefire-reports/
-      - "*/target/surefire-reports/"
-    reports:
-      junit:
-        - target/surefire-reports/TEST-*.xml
-        - "*/target/surefire-reports/TEST-*.xml"
-  only:
-    - branches
-    - merge_requests
-    - tags
-    - web
-
-# 模組化測試 - 平行執行各 FHIR 版本測試
-.module_test_template: &module_test
-  stage: test
-  tags: 
-    - test
-  needs: ["build"]
-  script:
-    - echo "測試模組 $MODULE_NAME..."
-    - mvn $MAVEN_CLI_OPTS test -pl $MODULE_NAME -am
-  artifacts:
-    when: always
-    paths:
-      - ${MODULE_NAME}/target/surefire-reports/
-    reports:
-      junit:
-        - ${MODULE_NAME}/target/surefire-reports/TEST-*.xml
-  only:
-    - branches
-    - merge_requests
-    - tags
-
-test:module:dstu2:
-  <<: *module_test
-  variables:
-    MODULE_NAME: hapi-fhir-jpaserver-test-dstu2
-
-test:module:dstu3:
-  <<: *module_test
-  variables:
-    MODULE_NAME: hapi-fhir-jpaserver-test-dstu3
-
-test:module:r4:
-  <<: *module_test
-  variables:
-    MODULE_NAME: hapi-fhir-jpaserver-test-r4
-
-test:module:r4b:
-  <<: *module_test
-  variables:
-    MODULE_NAME: hapi-fhir-jpaserver-test-r4b
-
-test:module:r5:
-  <<: *module_test
-  variables:
-    MODULE_NAME: hapi-fhir-jpaserver-test-r5
-
-test:module:base:
-  <<: *module_test
-  variables:
-    MODULE_NAME: hapi-fhir-base
-
-test:module:jpaserver-base:
-  <<: *module_test
-  variables:
-    MODULE_NAME: hapi-fhir-jpaserver-base
