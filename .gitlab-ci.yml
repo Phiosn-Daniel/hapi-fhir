@@ -43,6 +43,8 @@ default:
 
 build:
   stage: build
+  tags:
+    - build
   script:
     - echo "編譯並建置專案..."
     - mvn $MAVEN_CLI_OPTS clean install -DskipTests
@@ -62,6 +64,8 @@ build:
 
 test:unit:
   stage: test
+  tags: 
+    - test
   needs: ["build"]
   script:
     - echo "執行單元測試..."
