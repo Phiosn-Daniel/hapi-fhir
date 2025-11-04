@@ -50,8 +50,6 @@ build:
     - mvn $MAVEN_CLI_OPTS clean install -DskipTests
   artifacts:
     paths:
-      - target/
-      - "*/target/"
       - .m2/repository/
     expire_in: 1 day
   only:
