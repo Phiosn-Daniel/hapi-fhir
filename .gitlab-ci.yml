@@ -82,6 +82,8 @@ test:unit:
 # 模組化測試 - 平行執行各 FHIR 版本測試
 .module_test_template: &module_test
   stage: test
+  tags: 
+    - test
   needs: ["build"]
   script:
     - echo "測試模組 $MODULE_NAME..."
