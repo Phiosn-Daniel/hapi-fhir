@@ -48,10 +48,6 @@ build:
   script:
     - echo "編譯並建置專案..."
     - mvn $MAVEN_CLI_OPTS clean install -DskipTests
-  artifacts:
-    paths:
-      - .m2/repository/
-    expire_in: 1 day
   only:
     - branches
     - merge_requests
