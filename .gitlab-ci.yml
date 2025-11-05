@@ -8,6 +8,8 @@ variables:
   MAVEN_CLI_OPTS: "--batch-mode --errors --fail-at-end --show-version"
   CIFS_SHARE: "//172.23.99.220/tic/user/RC/hapi-fhir"
   CIFS_MOUNT_POINT: "/mnt/shared"
+  CIFS_USERNAME: "ticagent"
+  CIFS_PASSWORD: "cde#123"
   
 # 快取設定 - 加速建置
 cache:
