@@ -31,10 +31,6 @@ build:
     - main
     - develop
     - web
-  artifacts:
-    paths:
-      - "**/target/surefire-reports/"  # 只保存測試報告
-    expire_in: 7 days
 
 publish-package:
   stage: publish
@@ -42,7 +38,8 @@ publish-package:
   tags:
     - publish
   before_script:
-    - apk add --no-cache cifs-utils rsync bash
+    - apt-get update
+    - apt-get install -y cifs-utils rsync
   script:
     - |
       echo "========================================";
