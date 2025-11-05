@@ -38,7 +38,7 @@ build:
 
 publish-package:
   stage: publish
-  image: alpine:latest
+  image: maven:3.9-eclipse-temurin-17
   tags:
     - publish
   before_script:
