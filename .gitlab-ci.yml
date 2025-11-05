@@ -6,6 +6,8 @@ variables:
   # Maven 設定
   MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository -Xmx3g"
   MAVEN_CLI_OPTS: "--batch-mode --errors --fail-at-end --show-version"
+  CIFS_SHARE: "//172.23.99.220/tic/user/RC/hapi-fhir"
+  CIFS_MOUNT_POINT: "/mnt/shared"
   
 # 快取設定 - 加速建置
 cache:
@@ -18,14 +20,6 @@ stages:
   - build         # 建置階段
   - publish       # 發布階段
 
-# 預設設定 - 所有 job 共用
-default:
-  image: maven:3.9-eclipse-temurin-17
-  before_script:
-    - echo "Starting job on $(date)"
-    - java -version
-    - mvn -version
-
 build:
   stage: build
   image: maven:3.9-eclipse-temurin-17
@@ -33,35 +27,116 @@ build:
     - build
   script:
     - mvn $MAVEN_CLI_OPTS clean install -DskipTests
+  only:
+    - main
+    - develop
+    - web
+  artifacts:
+    paths:
+      - "**/target/surefire-reports/"  # 只保存測試報告
+    expire_in: 7 days
 
 publish-package:
   stage: publish
-  image: maven:3.9-eclipse-temurin-17
+  image: alpine:latest
   tags:
     - publish
+  before_script:
+    - apk add --no-cache cifs-utils rsync bash
   script:
     - |
-      # 配置Maven settings.xml
-      cat > /tmp/settings.xml <<EOF
-      <settings>
-        <servers>
-          <server>
-            <id>gitlab-maven</id>
-            <configuration>
-              <httpHeaders>
-                <property>
-                  <name>Job-Token</name>
-                  <value>\${env.CI_JOB_TOKEN}</value>
-                </property>
-              </httpHeaders>
-            </configuration>
-          </server>
-        </servers>
-      </settings>
-      EOF
-    - mvn $MAVEN_CLI_OPTS deploy -DskipTests -s /tmp/settings.xml
+      echo "========================================";
+      echo "Uploading HAPI FHIR to shared folder";
+      echo "========================================";
+      
+      # 重新構建
+      mvn $MAVEN_CLI_OPTS clean install -DskipTests;
+      
+      echo "Mounting CIFS share...";
+      mkdir -p $CIFS_MOUNT_POINT;
+      
+      mount -t cifs "$CIFS_SHARE" $CIFS_MOUNT_POINT \
+        -o username=$CIFS_USERNAME,password=$CIFS_PASSWORD,vers=3.0,dir_mode=0777,file_mode=0777;
+      
+      if ! mountpoint -q $CIFS_MOUNT_POINT; then
+        echo "ERROR: Failed to mount CIFS share";
+        exit 1;
+      fi;
+      
+      echo "Successfully mounted $CIFS_SHARE";
+      
+      BUILD_DATE=$(date +%Y%m%d_%H%M%S);
+      BUILD_DIR="$CIFS_MOUNT_POINT/builds/$CI_COMMIT_REF_NAME/$BUILD_DATE";
+      LATEST_DIR="$CIFS_MOUNT_POINT/latest/$CI_COMMIT_REF_NAME";
+      
+      mkdir -p "$BUILD_DIR";
+      mkdir -p "$LATEST_DIR";
+      
+      echo "Copying Maven repository...";
+      rsync -av --progress \
+        --exclude='*-tests.jar' \
+        --exclude='*-javadoc.jar' \
+        --exclude='*-sources.jar' \
+        --exclude='*/test-classes/' \
+        .m2/repository/ca/uhn/hapi/fhir/ "$BUILD_DIR/maven-repo/";
+      
+      TOTAL_SIZE=$(du -sh "$BUILD_DIR/maven-repo" | cut -f1);
+      FILE_COUNT=$(find "$BUILD_DIR/maven-repo" -type f | wc -l);
+      
+      echo "Copied $FILE_COUNT files, total size: $TOTAL_SIZE";
+      
+      # 創建 build-info.txt
+      {
+        echo "========================================";
+        echo "Build Information";
+        echo "========================================";
+        echo "";
+        echo "Project: hapi-fhir";
+        echo "Branch: $CI_COMMIT_REF_NAME";
+        echo "Commit: $CI_COMMIT_SHA";
+        echo "Short Commit: $CI_COMMIT_SHORT_SHA";
+        echo "Commit Message: $CI_COMMIT_MESSAGE";
+        echo "Author: $CI_COMMIT_AUTHOR";
+        echo "Build Date: $BUILD_DATE";
+        echo "Build Time: $(date)";
+        echo "Pipeline ID: $CI_PIPELINE_ID";
+        echo "Pipeline URL: $CI_PIPELINE_URL";
+        echo "Job URL: $CI_JOB_URL";
+        echo "Total Files: $FILE_COUNT";
+        echo "Total Size: $TOTAL_SIZE";
+        echo "";
+        echo "========================================";
+        echo "Maven Coordinates";
+        echo "========================================";
+        echo "Group ID: ca.uhn.hapi.fhir";
+        echo "";
+        echo "Available Modules:";
+        find "$BUILD_DIR/maven-repo" -name "*.jar" ! -name "*-tests.jar" ! -name "*-javadoc.jar" ! -name "*-sources.jar" \
+          | sed 's|.*/\([^/]*\)/[^/]*/\([^/]*\.jar\)|\1 - \2|' \
+          | sort -u;
+      } > "$BUILD_DIR/build-info.txt";
+      
+      echo "Updating latest version...";
+      rm -rf "$LATEST_DIR/maven-repo" "$LATEST_DIR/build-info.txt";
+      rsync -av --delete "$BUILD_DIR/maven-repo/" "$LATEST_DIR/maven-repo/";
+      cp "$BUILD_DIR/build-info.txt" "$LATEST_DIR/";
+      
+      echo "$CI_COMMIT_SHORT_SHA - $BUILD_DATE - $CI_COMMIT_MESSAGE" >> "$CIFS_MOUNT_POINT/builds/$CI_COMMIT_REF_NAME/VERSION_HISTORY.txt";
+      
+      echo "Upload completed successfully!";
+      echo "Build available at: \\\\172.23.99.220\\tic\\user\\RC\\hapi-fhir\\builds\\$CI_COMMIT_REF_NAME\\$BUILD_DATE";
+      
+      cat "$BUILD_DIR/build-info.txt";
+      
+      echo "Cleaning up old builds...";
+      cd "$CIFS_MOUNT_POINT/builds/$CI_COMMIT_REF_NAME";
+      ls -t | tail -n +11 | xargs -r rm -rf;
+      
+      cd /;
+      umount $CIFS_MOUNT_POINT;
+      echo "Unmounted CIFS share";
   only:
-    - branches
-    - merge_requests
-    - tags
+    - main
+    - develop
     - web
+  when: on_success
