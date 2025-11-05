@@ -32,7 +32,7 @@ build:
   tags:
     - build
   script:
-    - mvn $MAVEN_CLI_OPTS clean compile -DskipTests
+    - mvn $MAVEN_CLI_OPTS clean install -DskipTests
 
 publish-package:
   stage: publish
