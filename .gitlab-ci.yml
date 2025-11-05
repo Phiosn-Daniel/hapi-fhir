@@ -19,20 +19,7 @@ cache:
 
 # Pipeline 階段定義
 stages:
-  - build         # 建置階段
   - publish       # 發布階段
-
-build:
-  stage: build
-  image: maven:3.9-eclipse-temurin-17
-  tags:
-    - build
-  script:
-    - mvn $MAVEN_CLI_OPTS clean install -DskipTests
-  only:
-    - main
-    - develop
-    - web
 
 publish-package:
   stage: publish
