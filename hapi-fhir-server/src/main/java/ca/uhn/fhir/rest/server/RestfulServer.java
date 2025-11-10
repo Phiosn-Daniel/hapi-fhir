@@ -182,7 +182,6 @@ public class RestfulServer extends HttpServlet implements IRestfulServer<Servlet
 	 * specify a FHIR version.
 	 */
 	public RestfulServer() {
-		ourLog.info("RestfulServer test");
 		this(null);
 	}
 
@@ -190,12 +189,10 @@ public class RestfulServer extends HttpServlet implements IRestfulServer<Servlet
 	 * Constructor
 	 */
 	public RestfulServer(FhirContext theCtx) {
-		ourLog.info("RestfulServer test");
 		this(theCtx, new InterceptorService());
 	}
 
-	public RestfulServer(FhirContext theCtx, IInterceptorService theInterceptorService) {
-		ourLog.info("RestfulServer test");
+	public RestfulServer(FhirContext theCtx, IInterceptorService theInterceptorService) {		
 		myFhirContext = theCtx;
 		setInterceptorService(theInterceptorService);
 	}
@@ -213,6 +210,7 @@ public class RestfulServer extends HttpServlet implements IRestfulServer<Servlet
 			MethodOutcome response,
 			String resourceName) {
 		if (response != null && response.getId() != null) {
+			ourLog.info("RestfulServer test");
 			addLocationHeader(theRequest, servletResponse, response, Constants.HEADER_LOCATION, resourceName);
 			addLocationHeader(theRequest, servletResponse, response, Constants.HEADER_CONTENT_LOCATION, resourceName);
 		}
