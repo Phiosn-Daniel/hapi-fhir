@@ -1913,6 +1913,7 @@ public class RestfulServer extends HttpServlet implements IRestfulServer<Servlet
 			MethodOutcome response,
 			String resourceName)
 			throws IOException {
+		ourLog.info("RestfulServer test");
 		HttpServletResponse servletResponse = theRequest.getServletResponse();
 		servletResponse.setStatus(operationStatus);
 		servletResponse.setCharacterEncoding(Constants.CHARSET_NAME_UTF8);
