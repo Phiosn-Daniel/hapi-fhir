@@ -4,7 +4,6 @@
 # 全域變數設定
 variables:
   # Maven 設定
-  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository -Xmx3g"
   MAVEN_CLI_OPTS: "--batch-mode --errors --fail-at-end --show-version"
   CIFS_SHARE: "//172.22.240.3/tic/Temp/RC/hapi-fhir"
   CIFS_MOUNT_POINT: "/mnt/shared"
