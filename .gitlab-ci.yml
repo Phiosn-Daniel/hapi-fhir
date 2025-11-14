@@ -22,12 +22,8 @@ stages:
 
 publish-package:
   stage: publish
-  image: maven:3.9-eclipse-temurin-17
   tags:
     - publish
-  before_script:
-    - apt-get update
-    - apt-get install -y cifs-utils rsync
   script:
     - |
       echo "========================================";
