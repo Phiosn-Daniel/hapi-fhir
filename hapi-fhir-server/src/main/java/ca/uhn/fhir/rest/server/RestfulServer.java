@@ -1422,6 +1422,8 @@ public class RestfulServer extends HttpServlet implements IRestfulServer<Servlet
 			try {
 				ourLog.info("Initializing HAPI FHIR restful server running in "
 						+ getFhirContext().getVersion().getVersion().name() + " mode");
+				
+				ourLog.info("Init From RC");
 
 				Collection<IResourceProvider> resourceProvider = getResourceProviders();
 				// 'true' tells registerProviders() that
