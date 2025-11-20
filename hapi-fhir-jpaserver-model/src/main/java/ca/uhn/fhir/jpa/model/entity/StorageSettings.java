@@ -160,6 +160,18 @@ public class StorageSettings {
 	private boolean myIndexStorageOptimized = false;
 
 	/**
+	 * If set to {@literal true} (default), enables batch indexing mode for transaction bundles
+	 * with multiple resources. In batch mode, search parameter indexes are collected and
+	 * inserted in bulk using PostgreSQL COPY FROM for better performance.
+	 * <p>
+	 * When disabled, each resource's indexes are processed immediately using standard methods.
+	 * </p>
+	 *
+	 * @since 8.4.0
+	 */
+	private boolean myEnableBatchIndexMode = true;
+
+	/**
 	 * Constructor
 	 */
 	public StorageSettings() {
@@ -378,6 +390,28 @@ public class StorageSettings {
 	 */
 	public void setIndexStorageOptimized(boolean theIndexStorageOptimized) {
 		myIndexStorageOptimized = theIndexStorageOptimized;
+	}
+
+	/**
+	 * @return true if batch indexing mode is enabled (default), false otherwise
+	 * @since 8.4.0
+	 */
+	public boolean isEnableBatchIndexMode() {
+		return myEnableBatchIndexMode;
+	}
+
+	/**
+	 * If set to {@literal true} (default), enables batch indexing mode for transaction bundles
+	 * with multiple resources. In batch mode, search parameter indexes are collected and
+	 * inserted in bulk using PostgreSQL COPY FROM for better performance.
+	 * <p>
+	 * When disabled, each resource's indexes are processed immediately using standard methods.
+	 * </p>
+	 *
+	 * @since 8.4.0
+	 */
+	public void setEnableBatchIndexMode(boolean theEnableBatchIndexMode) {
+		myEnableBatchIndexMode = theEnableBatchIndexMode;
 	}
 
 	/**

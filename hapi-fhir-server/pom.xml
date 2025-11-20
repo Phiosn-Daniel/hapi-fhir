@@ -10,6 +10,7 @@
 	</parent>
 
 	<artifactId>hapi-fhir-server</artifactId>
+	<version>8.4.0-custom-tracing</version>
 	<packaging>bundle</packaging>
 
 	<name>HAPI FHIR - Server Framework</name>
@@ -18,7 +19,7 @@
 		<dependency>
 			<groupId>ca.uhn.hapi.fhir</groupId>
 			<artifactId>hapi-fhir-base</artifactId>
-			<version>${project.version}</version>
+			<version>8.4.0</version>
 		</dependency>
 		<dependency>
 			<groupId>ca.uhn.hapi.fhir</groupId>
@@ -28,7 +29,7 @@
 		<dependency>
 			<groupId>ca.uhn.hapi.fhir</groupId>
 			<artifactId>hapi-fhir-caching-testing</artifactId>
-			<version>${project.version}</version>
+			<version>8.4.0</version>
 			<scope>test</scope>
 		</dependency>
 
@@ -117,6 +118,17 @@
 			<groupId>org.apache.commons</groupId>
 			<artifactId>commons-collections4</artifactId>
 		</dependency>
+		    <!-- OpenTelemetry API for custom tracing -->
+    	<dependency>
+        	<groupId>io.opentelemetry</groupId>
+        	<artifactId>opentelemetry-api</artifactId>
+        	<scope>provided</scope>
+    	</dependency>
+    	<dependency>
+        	<groupId>io.opentelemetry</groupId>
+        	<artifactId>opentelemetry-context</artifactId>
+        	<scope>provided</scope>
+    	</dependency>
 	</dependencies>
 
 	<build>

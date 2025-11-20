@@ -50,6 +50,11 @@ import ca.uhn.fhir.rest.server.IResourceProvider;
 import ca.uhn.fhir.rest.server.exceptions.BaseServerResponseException;
 import ca.uhn.fhir.rest.server.exceptions.InternalErrorException;
 import ca.uhn.fhir.util.ReflectionUtil;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.Tracer;
 import jakarta.annotation.Nonnull;
 import org.hl7.fhir.instance.model.api.IAnyResource;
 import org.hl7.fhir.instance.model.api.IBaseBundle;
@@ -78,6 +83,46 @@ public abstract class BaseMethodBinding {
 	private Object myProvider;
 	private boolean mySupportsConditional;
 	private boolean mySupportsConditionalMultiple;
+
+	private static volatile Tracer TRACER = null;
+	private static volatile io.opentelemetry.api.OpenTelemetry OPENTELEMETRY = null;
+
+	private static io.opentelemetry.api.OpenTelemetry getOpenTelemetry() {
+		if (OPENTELEMETRY == null) {
+			synchronized (BaseMethodBinding.class) {
+				if (OPENTELEMETRY == null) {
+					// Try to get Spring-managed OpenTelemetry via reflection
+					try {
+						Class<?> configClass =
+								Class.forName("ca.uhn.fhir.jpa.starter.tracing.PerformanceMonitoringConfig");
+						java.lang.reflect.Method method = configClass.getMethod("getOpenTelemetry");
+						OPENTELEMETRY = (io.opentelemetry.api.OpenTelemetry) method.invoke(null);
+						ourLog.info("✅ Using Spring-managed OpenTelemetry from starter project");
+					} catch (Exception e) {
+						ourLog.warn(
+								"⚠️ Could not access Spring-managed OpenTelemetry, falling back to GlobalOpenTelemetry: {}",
+								e.getMessage());
+						OPENTELEMETRY = GlobalOpenTelemetry.get();
+					}
+				}
+			}
+		}
+		return OPENTELEMETRY;
+	}
+
+	private static Tracer getTracer() {
+		if (TRACER == null) {
+			synchronized (BaseMethodBinding.class) {
+				if (TRACER == null) {
+					TRACER = getOpenTelemetry().getTracer("hapi-fhir-server", "8.4.0-custom");
+					ourLog.info(
+							"OpenTelemetry Tracer initialized: {}",
+							TRACER.getClass().getName());
+				}
+			}
+		}
+		return TRACER;
+	}
 
 	public BaseMethodBinding(Method theMethod, FhirContext theContext, Object theProvider) {
 		assert theMethod != null;
@@ -111,26 +156,78 @@ public abstract class BaseMethodBinding {
 	}
 
 	protected Object[] createMethodParams(RequestDetails theRequest) {
-		Object[] params = new Object[getParameters().size()];
-		for (int i = 0; i < getParameters().size(); i++) {
-			IParameter param = getParameters().get(i);
-			if (param != null) {
-				params[i] = param.translateQueryParametersIntoServerArgument(theRequest, this);
+
+		long methodStartTime = System.nanoTime();
+		String operationType = getRestOperationType().name();
+		String resourceName = theRequest.getResourceName() != null ? theRequest.getResourceName() : "global";
+		int paramCount = getParameters().size();
+
+		ourLog.info(
+				"ENTER createMethodParams op={}, resource={}, params={} thread={}",
+				operationType,
+				resourceName,
+				paramCount,
+				Thread.currentThread().getName());
+
+		Tracer tracer = getTracer();
+
+		Span span = null;
+
+		try {
+			span = tracer.spanBuilder("fhir.params.parse")
+					.setSpanKind(SpanKind.INTERNAL)
+					.setAttribute("fhir.operation", operationType)
+					.setAttribute("fhir.resource", resourceName)
+					.setAttribute("params.count", paramCount)
+					.startSpan();
+
+			long parsingStartTime = System.nanoTime();
+
+			Object[] params = new Object[paramCount];
+			for (int i = 0; i < paramCount; i++) {
+				IParameter param = getParameters().get(i);
+				if (param != null) {
+					params[i] = param.translateQueryParametersIntoServerArgument(theRequest, this);
+				}
+			}
+
+			long parsingDurationUs = (System.nanoTime() - parsingStartTime) / 1_000; // microseconds
+			long parsingDurationMs = parsingDurationUs / 1_000; // milliseconds
+			span.setAttribute("duration.ms", parsingDurationMs);
+			span.setAttribute("duration.us", parsingDurationUs);
+
+			long totalDurationUs = (System.nanoTime() - methodStartTime) / 1_000;
+
+			ourLog.info(
+					"EXIT createMethodParams parse_us={} parse_ms={} total_us={} params={}",
+					parsingDurationUs,
+					parsingDurationMs,
+					totalDurationUs,
+					params.length);
+
+			span.setStatus(StatusCode.OK);
+
+			return params;
+
+		} catch (Exception e) {
+			long errorDurationUs = (System.nanoTime() - methodStartTime) / 1_000;
+			ourLog.error("EXCEPTION createMethodParams after_us={} error={}", errorDurationUs, e.getMessage(), e);
+
+			if (span != null) {
+				span.recordException(e);
+				span.setStatus(StatusCode.ERROR, "Failed to parse parameters: " + e.getMessage());
+			}
+			throw e;
+		} finally {
+			if (span != null) {
+				span.end();
 			}
 		}
-		return params;
 	}
 
 	protected Object[] createParametersForServerRequest(RequestDetails theRequest) {
-		Object[] params = new Object[getParameters().size()];
-		for (int i = 0; i < getParameters().size(); i++) {
-			IParameter param = getParameters().get(i);
-			if (param == null) {
-				continue;
-			}
-			params[i] = param.translateQueryParametersIntoServerArgument(theRequest, this);
-		}
-		return params;
+		// Delegate to createMethodParams which includes tracing and detailed logging
+		return createMethodParams(theRequest);
 	}
 
 	/**
@@ -226,7 +323,8 @@ public abstract class BaseMethodBinding {
 	}
 
 	/**
-	 * Returns the name of the resource this method handles, or <code>null</code> if this method is not resource specific
+	 * Returns the name of the resource this method handles, or <code>null</code> if
+	 * this method is not resource specific
 	 */
 	public abstract String getResourceName();
 
@@ -276,24 +374,30 @@ public abstract class BaseMethodBinding {
 	}
 
 	/**
-	 * Does this method have a parameter annotated with {@link ConditionalParamBinder}. Note that many operations don't actually support this paramter, so this will only return true occasionally.
+	 * Does this method have a parameter annotated with
+	 * {@link ConditionalParamBinder}. Note that many operations don't actually
+	 * support this paramter, so this will only return true occasionally.
 	 */
 	public boolean isSupportsConditional() {
 		return mySupportsConditional;
 	}
 
 	/**
-	 * Does this method support conditional operations over multiple objects (basically for conditional delete)
+	 * Does this method support conditional operations over multiple objects
+	 * (basically for conditional delete)
 	 */
 	public boolean isSupportsConditionalMultiple() {
 		return mySupportsConditionalMultiple;
 	}
 
 	/**
-	 * Subclasses may override this method (but should also call super) to provide method specifics to the
+	 * Subclasses may override this method (but should also call super) to provide
+	 * method specifics to the
 	 * interceptors.
+	 *
 	 * @param theRequestDetails The server request details
-	 * @param theMethodParams   The method params as generated by the specific method binding
+	 * @param theMethodParams   The method params as generated by the specific
+	 *                          method binding
 	 */
 	protected void populateRequestDetailsForInterceptor(RequestDetails theRequestDetails, Object[] theMethodParams) {
 		// nothing by default

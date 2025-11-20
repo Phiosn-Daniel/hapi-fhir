@@ -114,6 +114,7 @@ import org.hl7.fhir.r4.model.IdType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -205,6 +206,12 @@ public abstract class BaseTransactionProcessor {
 
 	@Autowired
 	private IResourceVersionSvc myResourceVersionSvc;
+
+	// Use Object type to avoid module dependency issues
+	// Will be cast to DaoSearchParamSynchronizer at runtime
+	@Autowired(required = false)
+	@Qualifier("daoSearchParamSynchronizer")
+	private Object myDaoSearchParamSynchronizer;
 
 	@VisibleForTesting
 	public void setStorageSettings(StorageSettings theStorageSettings) {
@@ -849,24 +856,53 @@ public abstract class BaseTransactionProcessor {
 		}
 
 		TransactionCallback<EntriesToProcessMap> txCallback = status -> {
-			final Set<IIdType> allIds = new LinkedHashSet<>();
-			final IdSubstitutionMap idSubstitutions = new IdSubstitutionMap();
-			final Map<IIdType, DaoMethodOutcome> idToPersistedOutcome = new LinkedHashMap<>();
+			// Enable batch processing mode if supported and configured
+			boolean batchModeEnabled = false;
+			if (myDaoSearchParamSynchronizer != null && myStorageSettings.isEnableBatchIndexMode()) {
+				try {
+					// Use reflection to call method, avoiding module dependency issues
+					// Pass TransactionDetails parameter
+					java.lang.reflect.Method enableMethod = myDaoSearchParamSynchronizer
+							.getClass()
+							.getMethod("enableBatchMode", TransactionDetails.class);
+					enableMethod.invoke(myDaoSearchParamSynchronizer, theTransactionDetails);
+					batchModeEnabled = true;
+					ourLog.info(
+							"Batch indexing mode enabled for transaction bundle with {} resources (Transaction scoped)",
+							theEntries.size());
+				} catch (Exception e) {
+					ourLog.error(
+							"CRITICAL: Failed to enable batch mode! Error: {}, will use standard mode",
+							e.getMessage(),
+							e);
+					// Don't throw exception, allow fallback to standard mode
+				}
+			} else if (myDaoSearchParamSynchronizer != null && theEntries.size() > 1) {
+				ourLog.debug("Batch indexing mode is disabled via configuration (enableBatchIndexMode=false)");
+			}
 
-			EntriesToProcessMap retVal = doTransactionWriteOperations(
-					theRequestDetails,
-					theActionName,
-					theTransactionDetails,
-					allIds,
-					idSubstitutions,
-					idToPersistedOutcome,
-					theResponse,
-					theOriginalRequestOrder,
-					theEntries,
-					theTransactionStopWatch);
+			try {
+				final Set<IIdType> allIds = new LinkedHashSet<>();
+				final IdSubstitutionMap idSubstitutions = new IdSubstitutionMap();
+				final Map<IIdType, DaoMethodOutcome> idToPersistedOutcome = new LinkedHashMap<>();
 
-			theTransactionStopWatch.startTask("Commit writes to database");
-			return retVal;
+				EntriesToProcessMap retVal = doTransactionWriteOperations(
+						theRequestDetails,
+						theActionName,
+						theTransactionDetails,
+						allIds,
+						idSubstitutions,
+						idToPersistedOutcome,
+						theResponse,
+						theOriginalRequestOrder,
+						theEntries,
+						theTransactionStopWatch);
+
+				theTransactionStopWatch.startTask("Commit writes to database");
+				return retVal;
+			} catch (Exception e) {
+				throw e;
+			}
 		};
 		EntriesToProcessMap entriesToProcess;
 
@@ -1680,6 +1716,18 @@ public abstract class BaseTransactionProcessor {
 		} finally {
 			if (theTransactionDetails.isAcceptingDeferredInterceptorBroadcasts()) {
 				theTransactionDetails.endAcceptingDeferredInterceptorBroadcasts();
+			}
+			// This is the correct location: flush once after the entire transaction ends
+			if (myDaoSearchParamSynchronizer != null) {
+				try {
+					java.lang.reflect.Method flushMethod = myDaoSearchParamSynchronizer
+							.getClass()
+							.getMethod("flushBatchMode", TransactionDetails.class);
+					flushMethod.invoke(myDaoSearchParamSynchronizer, theTransactionDetails);
+				} catch (Exception e) {
+					// Ignore error, as batch mode may not be enabled or already flushed
+					ourLog.debug("Batch mode flush not needed or failed", e);
+				}
 			}
 		}
 	}
