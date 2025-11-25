@@ -1097,7 +1097,7 @@ public abstract class BaseHapiFhirDao<T extends IBaseResource> extends BaseStora
 				// Synchronize search param indexes
 				AddRemoveCount searchParamAddRemoveCount =
 						myDaoSearchParamSynchronizer.synchronizeSearchParamsToDatabase(
-								newParams, entity, existingParams);
+								newParams, entity, existingParams, theTransactionDetails);
 
 				newParams.populateResourceTableParamCollections(entity);
 

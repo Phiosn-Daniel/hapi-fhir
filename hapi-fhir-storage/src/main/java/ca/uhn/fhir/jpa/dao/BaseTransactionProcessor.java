@@ -877,7 +877,7 @@ public abstract class BaseTransactionProcessor {
 							e);
 					// Don't throw exception, allow fallback to standard mode
 				}
-			} else if (myDaoSearchParamSynchronizer != null && theEntries.size() > 1) {
+			} else if (myDaoSearchParamSynchronizer != null) {
 				ourLog.debug("Batch indexing mode is disabled via configuration (enableBatchIndexMode=false)");
 			}
 

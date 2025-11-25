@@ -51,11 +51,13 @@ import jakarta.annotation.Nullable;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.PersistenceContextType;
+import jakarta.persistence.PersistenceUnit;
 import org.hibernate.Session;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -77,7 +79,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
-public class DaoSearchParamSynchronizer {
+public class DaoSearchParamSynchronizer implements InitializingBean {
 
 	private static final Logger ourLog = LoggerFactory.getLogger(DaoSearchParamSynchronizer.class);
 
@@ -91,6 +93,9 @@ public class DaoSearchParamSynchronizer {
 	@PersistenceContext(type = PersistenceContextType.TRANSACTION)
 	protected EntityManager myEntityManager;
 
+	@PersistenceUnit
+	private jakarta.persistence.EntityManagerFactory myEntityManagerFactory;
+
 	@Autowired
 	private JpaStorageSettings myStorageSettings;
 
@@ -102,6 +107,18 @@ public class DaoSearchParamSynchronizer {
 
 	@Autowired
 	private FhirContext myFhirContext;
+
+	/**
+	 * Force initialization at startup (most stable approach).
+	 * This method is called after Spring Bean initialization is complete.
+	 * At this point, DataSource is ready, and lazy problems will not be thrown again.
+	 */
+	@Override
+	public void afterPropertiesSet() {
+		// Force a check once after Spring Bean initialization is complete
+		// This ensures the check happens at startup, not during first POST request
+		isPostgresCopyAvailable();
+	}
 
 	public AddRemoveCount synchronizeSearchParamsToDatabase(
 			ResourceIndexedSearchParams theParams,
@@ -240,8 +257,6 @@ public class DaoSearchParamSynchronizer {
 			}
 
 			// 5. Execute batch COPY by type
-			int totalIndexes =
-					allIndexesByType.values().stream().mapToInt(List::size).sum();
 			if (isPostgresCopyAvailable()) {
 				batchInsertAllTypesUsingCopy(allIndexesByType);
 			} else {
@@ -397,21 +412,27 @@ public class DaoSearchParamSynchronizer {
 
 	/**
 	 * Checks whether PostgreSQL COPY FROM is available and the database is PostgreSQL.
+	 * This method returns the cached value initialized at system startup via afterPropertiesSet().
+	 * If initialization didn't occur (e.g., in test environments), it performs a lazy initialization.
+	 * Uses EntityManagerFactory to avoid transaction requirement.
 	 */
 	private boolean isPostgresCopyAvailable() {
+		// Return cached value if already initialized
 		if (myPostgresCopyAvailable != null) {
 			return myPostgresCopyAvailable;
 		}
 
+		// Perform initialization check with thread safety
 		synchronized (this) {
+			// Double-check after acquiring lock
 			if (myPostgresCopyAvailable != null) {
 				return myPostgresCopyAvailable;
 			}
 
 			try {
-				// Detect database dialect
-				Session session = myEntityManager.unwrap(Session.class);
-				SessionFactoryImplementor sessionFactory = (SessionFactoryImplementor) session.getSessionFactory();
+				// Use EntityManagerFactory to get SessionFactory (no transaction needed)
+				SessionFactoryImplementor sessionFactory =
+						myEntityManagerFactory.unwrap(SessionFactoryImplementor.class);
 				Dialect dialect = sessionFactory.getJdbcServices().getDialect();
 
 				// Check if it's a PostgreSQL dialect
@@ -432,21 +453,24 @@ public class DaoSearchParamSynchronizer {
 					}
 				} else {
 					myPostgresCopyAvailable = false;
-					ourLog.debug("PostgreSQL COPY FROM not available: not using PostgreSQL database");
+					ourLog.debug(
+							"PostgreSQL COPY FROM not available: not using PostgreSQL database. Dialect: {}",
+							dialect.getClass().getName());
 				}
 			} catch (Exception e) {
-				ourLog.warn("Error checking PostgreSQL COPY availability: {}", e.getMessage());
+				ourLog.warn("Error checking PostgreSQL COPY availability: {}", e.getMessage(), e);
 				myPostgresCopyAvailable = false;
 			}
-
-			return myPostgresCopyAvailable;
 		}
+
+		return Boolean.TRUE.equals(myPostgresCopyAvailable);
 	}
 
 	/**
 	 * Standard insert method using EntityManager.persist().
 	 */
 	private <T extends BaseResourceIndex> void insertUsingStandardMethod(List<T> paramsToAdd) {
+		ourLog.debug("Standard insert method using EntityManager.persist()");
 		for (T next : paramsToAdd) {
 			findOrCreateSearchParamIdentity(next);
 			if (next.getId() == null) {
@@ -463,7 +487,6 @@ public class DaoSearchParamSynchronizer {
 	 */
 	@SuppressWarnings("unchecked")
 	private <T extends BaseResourceIndex> void batchInsertUsingCopy(List<T> paramsToAdd) {
-		long startTime = System.currentTimeMillis();
 		// Process search param identity first
 		for (T param : paramsToAdd) {
 			findOrCreateSearchParamIdentity(param);
@@ -502,11 +525,6 @@ public class DaoSearchParamSynchronizer {
 					for (int i = 0; i < indexes.size(); i++) {
 						indexes.get(i).setId(spIds.get(i));
 					}
-					ourLog.debug(
-							"Pre-generated {} IDs for {} using sequence {}",
-							indexes.size(),
-							indexType.getSimpleName(),
-							sequenceName);
 				}
 
 				// Select different COPY implementation based on type (supports all index types)
@@ -547,12 +565,6 @@ public class DaoSearchParamSynchronizer {
 			// But index entities usually don't need immediate ID access, so this just ensures data is committed
 			myEntityManager.flush();
 
-			long duration = System.currentTimeMillis() - startTime;
-			ourLog.debug(
-					"PostgreSQL COPY FROM completed: {} indexes in {} ms (avg: {} ms/index)",
-					paramsToAdd.size(),
-					duration,
-					paramsToAdd.size() > 0 ? duration / paramsToAdd.size() : 0);
 		} catch (Exception e) {
 			throw new RuntimeException("Failed to execute PostgreSQL COPY FROM", e);
 		}
@@ -1458,13 +1470,13 @@ public class DaoSearchParamSynchronizer {
 	 */
 	@SuppressWarnings("unchecked")
 	private void batchInsertAllTypesUsingCopy(Map<Class<?>, List<BaseResourceIndex>> allIndexesByType) {
-		long startTime = System.currentTimeMillis();
-		int totalIndexes =
-				allIndexesByType.values().stream().mapToInt(List::size).sum();
 
 		// Get database connection
 		Session session = myEntityManager.unwrap(Session.class);
 		Connection connection = session.doReturningWork(conn -> conn);
+
+		// Key: Batch COPY, maximum 30,000 records per batch (safe value)
+		final int BATCH_SIZE = 30000;
 
 		try {
 			// Use reflection to call PostgreSQL COPY
@@ -1484,9 +1496,13 @@ public class DaoSearchParamSynchronizer {
 					continue;
 				}
 
-				ourLog.debug("Batch copying {} indexes of type {}", indexes.size(), indexType.getSimpleName());
+				ourLog.debug(
+						"Batch copying {} indexes of type {} (split into batches of {})",
+						indexes.size(),
+						indexType.getSimpleName(),
+						BATCH_SIZE);
 
-				// Pre-generate SP_ID/PID
+				// Pre-generate SP_ID/PID for all indexes
 				String sequenceName = getSequenceNameForIndexType(indexType);
 				if (sequenceName != null) {
 					List<Long> spIds = preGenerateSpIds(connection, sequenceName, indexes.size());
@@ -1495,45 +1511,46 @@ public class DaoSearchParamSynchronizer {
 					}
 				}
 
-				// Execute COPY based on type
-				if (indexType == ResourceIndexedSearchParamToken.class) {
-					copyTokenIndexes(copyManager, (List<ResourceIndexedSearchParamToken>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedSearchParamString.class) {
-					copyStringIndexes(copyManager, (List<ResourceIndexedSearchParamString>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedSearchParamDate.class) {
-					copyDateIndexes(copyManager, (List<ResourceIndexedSearchParamDate>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedSearchParamNumber.class) {
-					copyNumberIndexes(copyManager, (List<ResourceIndexedSearchParamNumber>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedSearchParamQuantity.class) {
-					copyQuantityIndexes(copyManager, (List<ResourceIndexedSearchParamQuantity>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedSearchParamQuantityNormalized.class) {
-					copyQuantityNormalizedIndexes(
-							copyManager, (List<ResourceIndexedSearchParamQuantityNormalized>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedSearchParamUri.class) {
-					copyUriIndexes(copyManager, (List<ResourceIndexedSearchParamUri>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedSearchParamCoords.class) {
-					copyCoordsIndexes(copyManager, (List<ResourceIndexedSearchParamCoords>) (List<?>) indexes);
-				} else if (indexType == ResourceLink.class) {
-					copyLinkIndexes(copyManager, (List<ResourceLink>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedComboTokenNonUnique.class) {
-					copyComboTokenNonUniqueIndexes(
-							copyManager, (List<ResourceIndexedComboTokenNonUnique>) (List<?>) indexes);
-				} else if (indexType == ResourceIndexedComboStringUnique.class) {
-					copyComboStringUniqueIndexes(
-							copyManager, (List<ResourceIndexedComboStringUnique>) (List<?>) indexes);
-				} else {
-					ourLog.warn("Unknown index type, using standard insert: {}", indexType.getSimpleName());
-					insertUsingStandardMethod(indexes);
+				// 分批處理
+				for (int i = 0; i < indexes.size(); i += BATCH_SIZE) {
+					int end = Math.min(i + BATCH_SIZE, indexes.size());
+					List<BaseResourceIndex> batch = indexes.subList(i, end);
+
+					ourLog.debug("Copying batch {}-{} of type {}", i + 1, end, indexType.getSimpleName());
+
+					// Execute COPY based on type
+					if (indexType == ResourceIndexedSearchParamToken.class) {
+						copyTokenIndexes(copyManager, (List<ResourceIndexedSearchParamToken>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedSearchParamString.class) {
+						copyStringIndexes(copyManager, (List<ResourceIndexedSearchParamString>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedSearchParamDate.class) {
+						copyDateIndexes(copyManager, (List<ResourceIndexedSearchParamDate>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedSearchParamNumber.class) {
+						copyNumberIndexes(copyManager, (List<ResourceIndexedSearchParamNumber>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedSearchParamQuantity.class) {
+						copyQuantityIndexes(copyManager, (List<ResourceIndexedSearchParamQuantity>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedSearchParamQuantityNormalized.class) {
+						copyQuantityNormalizedIndexes(
+								copyManager, (List<ResourceIndexedSearchParamQuantityNormalized>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedSearchParamUri.class) {
+						copyUriIndexes(copyManager, (List<ResourceIndexedSearchParamUri>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedSearchParamCoords.class) {
+						copyCoordsIndexes(copyManager, (List<ResourceIndexedSearchParamCoords>) (List<?>) batch);
+					} else if (indexType == ResourceLink.class) {
+						copyLinkIndexes(copyManager, (List<ResourceLink>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedComboTokenNonUnique.class) {
+						copyComboTokenNonUniqueIndexes(
+								copyManager, (List<ResourceIndexedComboTokenNonUnique>) (List<?>) batch);
+					} else if (indexType == ResourceIndexedComboStringUnique.class) {
+						copyComboStringUniqueIndexes(
+								copyManager, (List<ResourceIndexedComboStringUnique>) (List<?>) batch);
+					} else {
+						ourLog.warn("Unknown index type, using standard insert: {}", indexType.getSimpleName());
+						insertUsingStandardMethod(batch);
+					}
 				}
 			}
 
-			long duration = System.currentTimeMillis() - startTime;
-			ourLog.info(
-					"Batch COPY completed: {} indexes, {} types, duration {} ms (avg: {} ms/index)",
-					totalIndexes,
-					allIndexesByType.size(),
-					duration,
-					totalIndexes > 0 ? duration / totalIndexes : 0);
 		} catch (Exception e) {
 			throw new RuntimeException("Batch COPY failed", e);
 		}
