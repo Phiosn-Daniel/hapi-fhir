@@ -32,20 +32,7 @@ publish-package:
       
       # 重新構建
       mvn $MAVEN_CLI_OPTS clean install -DskipTests;
-      
-      echo "Mounting CIFS share...";
-      mkdir -p $CIFS_MOUNT_POINT;
-      
-      mount -t cifs "$CIFS_SHARE" $CIFS_MOUNT_POINT \
-        -o username=$CIFS_USERNAME,password=$CIFS_PASSWORD,vers=3.0,dir_mode=0777,file_mode=0777;
-      
-      if ! mountpoint -q $CIFS_MOUNT_POINT; then
-        echo "ERROR: Failed to mount CIFS share";
-        exit 1;
-      fi;
-      
-      echo "Successfully mounted $CIFS_SHARE";
-      
+            
       BUILD_DATE=$(date +%Y%m%d_%H%M%S);
       BUILD_DIR="$CIFS_MOUNT_POINT/builds/$CI_COMMIT_REF_NAME/$BUILD_DATE";
       LATEST_DIR="$CIFS_MOUNT_POINT/latest/$CI_COMMIT_REF_NAME";
@@ -114,8 +101,6 @@ publish-package:
       ls -t | tail -n +11 | xargs -r rm -rf;
       
       cd /;
-      umount $CIFS_MOUNT_POINT;
-      echo "Unmounted CIFS share";
   only:
     - main
     - develop
