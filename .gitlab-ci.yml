@@ -5,17 +5,10 @@
 variables:
   # Maven 設定
   MAVEN_CLI_OPTS: "--batch-mode --errors --fail-at-end --show-version"
-  CIFS_SHARE: "//172.22.240.3/tic/Temp/RC/hapi-fhir"
   CIFS_MOUNT_POINT: "/mnt/shared"
   CIFS_USERNAME: "ticagent"
   CIFS_PASSWORD: "cde#123"
   
-# 快取設定 - 加速建置
-cache:
-  key: ${CI_COMMIT_REF_SLUG}
-  paths:
-    - .m2/repository
-
 # Pipeline 階段定義
 stages:
   - publish       # 發布階段
