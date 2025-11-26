@@ -46,7 +46,7 @@ publish-package:
         --exclude='*-javadoc.jar' \
         --exclude='*-sources.jar' \
         --exclude='*/test-classes/' \
-        .m2/repository/ca/uhn/hapi/fhir/ "$BUILD_DIR/maven-repo/";
+        ~/.m2/repository/ca/uhn/hapi/fhir/ "$BUILD_DIR/maven-repo/";
       
       TOTAL_SIZE=$(du -sh "$BUILD_DIR/maven-repo" | cut -f1);
       FILE_COUNT=$(find "$BUILD_DIR/maven-repo" -type f | wc -l);
