@@ -1044,7 +1044,7 @@ public class ValidationSupportChain implements IValidationSupport {
 		public static CacheConfiguration defaultValues() {
 			return new CacheConfiguration()
 					.setCacheTimeout(Duration.ofMinutes(10))
-					.setCacheSize(5000);
+					.setCacheSize(10000);
 		}
 
 		public static CacheConfiguration disabled() {
