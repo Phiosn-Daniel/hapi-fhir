@@ -69,6 +69,7 @@ public class FhirValidator {
 	private IInterceptorBroadcaster myInterceptorBroadcaster;
 	private boolean myConcurrentBundleValidation;
 	private boolean mySkipContainedReferenceValidation;
+	private int myConcurrentBundleEntryThreshold = 0;
 
 	private ExecutorService myExecutorService;
 
@@ -268,7 +269,29 @@ public class FhirValidator {
 		if (myConcurrentBundleValidation
 				&& theValidationContext.getResource() instanceof IBaseBundle
 				&& myExecutorService != null) {
-			result = validateBundleEntriesConcurrently(theValidationContext, theOptions);
+
+			// Threshold check: only use concurrent validation if entry count meets threshold
+			if (myConcurrentBundleEntryThreshold > 0) {
+				int entryCount = BundleUtil.toListOfResources(
+								myContext, (IBaseBundle) theValidationContext.getResource())
+						.size();
+				if (entryCount < myConcurrentBundleEntryThreshold) {
+					ourLog.debug(
+							"Bundle has {} entries (< threshold {}), using sequential validation",
+							entryCount,
+							myConcurrentBundleEntryThreshold);
+					result = validateResource(theValidationContext);
+				} else {
+					ourLog.debug(
+							"Bundle has {} entries (>= threshold {}), using concurrent validation",
+							entryCount,
+							myConcurrentBundleEntryThreshold);
+					result = validateBundleEntriesConcurrently(theValidationContext, theOptions);
+				}
+			} else {
+				// No threshold set, always use concurrent for bundles
+				result = validateBundleEntriesConcurrently(theValidationContext, theOptions);
+			}
 		} else {
 			result = validateResource(theValidationContext);
 		}
@@ -405,6 +428,32 @@ public class FhirValidator {
 	 */
 	public FhirValidator setConcurrentBundleValidation(boolean theConcurrentBundleValidation) {
 		myConcurrentBundleValidation = theConcurrentBundleValidation;
+		return this;
+	}
+
+	/**
+	 * Returns the minimum number of Bundle entries required to trigger concurrent validation.
+	 * If set to 0 or negative, all bundles will be validated concurrently (when concurrent mode is enabled).
+	 *
+	 * @since 8.4.0-daniel
+	 */
+	public int getConcurrentBundleEntryThreshold() {
+		return myConcurrentBundleEntryThreshold;
+	}
+
+	/**
+	 * Sets the minimum number of Bundle entries required to trigger concurrent validation.
+	 * Bundles with fewer entries than this threshold will be validated sequentially even when
+	 * concurrent mode is enabled, to avoid unnecessary thread management overhead.
+	 *
+	 * <p>Set to 0 or negative to disable threshold checking (always use concurrent for bundles).</p>
+	 *
+	 * @param theConcurrentBundleEntryThreshold the minimum entry count to trigger concurrent validation
+	 * @return Returns a reference to <code>this</code> for easy method chaining.
+	 * @since 8.4.0-daniel
+	 */
+	public FhirValidator setConcurrentBundleEntryThreshold(int theConcurrentBundleEntryThreshold) {
+		myConcurrentBundleEntryThreshold = theConcurrentBundleEntryThreshold;
 		return this;
 	}
 
